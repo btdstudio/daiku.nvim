@@ -2,23 +2,25 @@ local config = require("daiku.config")
 
 local M = {}
 
+---Resolve a user-supplied path (`~` and `$VAR` allowed) to an absolute one.
+---Never use vim.fn.expand() here: it runs backticks in the path as shell commands.
 ---@param path string
 ---@return string
 function M.normalize(path)
-  local expanded = vim.fn.expand(path)
-  local abs = vim.fn.fnamemodify(expanded, ":p")
-  -- Strip trailing slash except for filesystem root
-  if #abs > 1 then
-    abs = abs:gsub("[/\\]+$", "")
-  end
-  return abs
+  local abs = vim.fn.fnamemodify(vim.fs.normalize(path), ":p")
+  return vim.fs.normalize(abs, { expand_env = false })
+end
+
+---The current directory, taken literally: a `$` in its name is not expanded.
+---@return string
+function M.cwd()
+  return vim.fs.normalize(vim.fn.getcwd(), { expand_env = false })
 end
 
 ---Lightweight check for whether a directory looks like a daiku workspace.
----@param dir string
+---@param root string absolute path
 ---@return boolean
-function M.is_workspace(dir)
-  local root = M.normalize(dir)
+function M.is_workspace(root)
   if vim.fn.isdirectory(root) ~= 1 then
     return false
   end
@@ -48,13 +50,12 @@ function M.configured()
 end
 
 ---Check whether `dir` is equal to or inside one of the configured workspaces.
----@param dir string
+---@param dir string absolute path
 ---@return string|nil
 function M.match_configured(dir)
-  local norm = M.normalize(dir)
   local best = nil
   for _, ws in ipairs(M.configured()) do
-    if norm == ws or norm:sub(1, #ws + 1) == ws .. "/" then
+    if dir == ws or dir:sub(1, #ws + 1) == ws .. "/" then
       if not best or #ws > #best then
         best = ws
       end
@@ -71,7 +72,7 @@ function M.resolve(preferred)
     return M.normalize(preferred)
   end
 
-  local cwd = M.normalize(vim.fn.getcwd())
+  local cwd = M.cwd()
   local matched = M.match_configured(cwd)
   if matched then
     return matched
@@ -93,7 +94,7 @@ end
 function M.select(cb)
   local items = {}
   local seen = {}
-  local cwd = M.normalize(vim.fn.getcwd())
+  local cwd = M.cwd()
   if M.is_workspace(cwd) then
     seen[cwd] = true
     table.insert(items, cwd)

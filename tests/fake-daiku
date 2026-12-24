@@ -1,0 +1,23 @@
+#!/bin/sh
+# Stand-in for the daiku CLI. Files in the workspace choose its behavior.
+name=$(basename "$PWD")
+case "$1" in
+  view)
+    [ -f slow ] && sleep 1
+    if [ -f view.json ]; then
+      cat view.json
+    else
+      printf '{"schema":1,"data":{"build":{},"plan":{"plans":[{"name":"%s"}]}},"warnings":[]}\n' "$name"
+    fi
+    ;;
+  artifacts)
+    echo '{"schema":1,"data":{"strip":[{"phase":"intake","files":["a.md"]}],"other":[]}}'
+    ;;
+  watch)
+    if [ -f watch-fails ]; then
+      printf 'line one\nline two\n' >&2
+      exit 1
+    fi
+    cat >/dev/null
+    ;;
+esac

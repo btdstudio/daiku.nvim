@@ -2,6 +2,9 @@ local config = require("daiku.config")
 
 local M = {}
 
+-- Decode JSON null as nil: vim.NIL is truthy and errors when indexed.
+local JSON_OPTS = { luanil = { object = true, array = true } }
+
 ---Decode a daiku --json envelope.
 ---@param raw string
 ---@return table|nil envelope, string|nil err
@@ -9,7 +12,7 @@ function M.decode_envelope(raw)
   if not raw or raw == "" then
     return nil, "empty output from daiku"
   end
-  local ok, decoded = pcall(vim.json.decode, raw)
+  local ok, decoded = pcall(vim.json.decode, raw, JSON_OPTS)
   if not ok or type(decoded) ~= "table" then
     return nil, "failed to parse JSON output from daiku"
   end
@@ -38,7 +41,7 @@ local function run_json(args, cwd, cb)
         return
       end
       local env, dec_err = M.decode_envelope(res.stdout or "")
-      if dec_err or not env then
+      if dec_err or not env or type(env.data) ~= "table" then
         cb(nil, {}, dec_err or "invalid response from daiku")
         return
       end
@@ -95,7 +98,7 @@ function M.watch(root, on_event, on_error)
         local line = buffer:sub(1, nl - 1)
         buffer = buffer:sub(nl + 1)
         if line ~= "" then
-          local dec_ok, decoded = pcall(vim.json.decode, line)
+          local dec_ok, decoded = pcall(vim.json.decode, line, JSON_OPTS)
           if dec_ok and type(decoded) == "table" then
             if decoded.error and on_error then
               local msg = decoded.error.message or decoded.error.kind or "watch error"

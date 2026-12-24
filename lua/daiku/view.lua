@@ -18,6 +18,7 @@ local state = {
   buf = nil,
   target_win = nil,
   workspace = nil,
+  epoch = 0, -- bumped on workspace change, so late responses can be dropped
   tab = nil,
   data = nil,
   warnings = {},
@@ -90,7 +91,8 @@ end
 ---@param hls? table[] -- list of { col_start, col_end, hl_group } (0-indexed byte cols)
 local function push_line(lines, highlights, text, hls)
   local idx = #lines -- 0-indexed line number
-  table.insert(lines, text)
+  -- nvim_buf_set_lines rejects newlines. Replace byte for byte to keep columns.
+  table.insert(lines, (text:gsub("[\r\n]", " ")))
   if hls then
     for _, h in ipairs(hls) do
       if h[2] > h[1] then
@@ -625,7 +627,7 @@ function M.render()
 
   vim.api.nvim_buf_clear_namespace(state.buf, ns, 0, -1)
   for _, h in ipairs(highlights) do
-    vim.api.nvim_buf_add_highlight(state.buf, ns, h[4], h[1], h[2], h[3])
+    vim.api.nvim_buf_set_extmark(state.buf, ns, h[1], h[2], { end_col = h[3], hl_group = h[4], strict = false })
   end
 
   state.last_lines = lines
@@ -652,7 +654,11 @@ local function fetch_plan_artifacts(plan_name, silent)
     state.artifacts[plan_name] = { loading = true }
     M.render()
   end
+  local epoch = state.epoch
   cli.artifacts(state.workspace, plan_name, function(data, _, err)
+    if epoch ~= state.epoch then
+      return
+    end
     if err then
       if not (silent and prev and prev.data) then
         state.artifacts[plan_name] = { err = err }
@@ -804,23 +810,29 @@ local function ensure_buf()
   return buf
 end
 
+-- Set only the local value: vim.wo[win] also sets the global one, which then
+-- leaks into files opened from this window.
+local function set_local(win, name, value)
+  vim.api.nvim_set_option_value(name, value, { scope = "local", win = win })
+end
+
 local function configure_win(win)
   local cfg = config.get()
-  vim.wo[win].number = false
-  vim.wo[win].relativenumber = false
-  vim.wo[win].signcolumn = "no"
-  vim.wo[win].foldcolumn = "0"
-  vim.wo[win].wrap = false
-  vim.wo[win].cursorline = true
-  vim.wo[win].spell = false
-  vim.wo[win].list = false
+  set_local(win, "number", false)
+  set_local(win, "relativenumber", false)
+  set_local(win, "signcolumn", "no")
+  set_local(win, "foldcolumn", "0")
+  set_local(win, "wrap", false)
+  set_local(win, "cursorline", true)
+  set_local(win, "spell", false)
+  set_local(win, "list", false)
   if cfg.position == "top" then
-    vim.wo[win].winfixheight = true
-    vim.wo[win].winfixwidth = false
+    set_local(win, "winfixheight", true)
+    set_local(win, "winfixwidth", false)
     vim.api.nvim_win_set_height(win, cfg.height)
   else
-    vim.wo[win].winfixwidth = true
-    vim.wo[win].winfixheight = false
+    set_local(win, "winfixwidth", true)
+    set_local(win, "winfixheight", false)
     vim.api.nvim_win_set_width(win, cfg.width)
   end
 end
@@ -840,13 +852,11 @@ local function start_watch()
   state.watch_note = nil
   state.watcher = cli.watch(state.workspace, function(evt)
     -- Use silent background refresh so watch updates never flash Loading/…
-    if evt.reloadAll then
-      M.refresh(false, true)
-    elseif type(evt.changed) == "table" and #evt.changed > 0 then
+    if evt.reloadAll or (type(evt.changed) == "table" and #evt.changed > 0) then
       M.refresh(true, true)
     end
   end, function(msg)
-    state.watch_note = "live off: " .. msg
+    state.watch_note = "live off: " .. (msg:match("[^\r\n]+") or "unknown error")
     M.render()
   end)
 end
@@ -861,7 +871,11 @@ function M.refresh(clear_artifacts, silent)
     state.loading = true
     M.render()
   end
+  local epoch = state.epoch
   cli.view(state.workspace, function(data, warnings, err)
+    if epoch ~= state.epoch then
+      return
+    end
     state.loading = false
     state.err = err
     state.warnings = warnings or {}
@@ -869,18 +883,22 @@ function M.refresh(clear_artifacts, silent)
       state.data = data
     end
     if clear_artifacts then
-      if not silent then
-        state.artifacts = {}
-      end
-      -- Re-fetch any currently expanded plan or build change rows
+      local expanded = {}
       for k, v in pairs(state.expanded) do
-        if v == true then
-          if k:sub(1, 5) == "plan:" then
-            fetch_plan_artifacts(k:sub(6), silent)
-          elseif k:sub(1, 6) == "build:" then
-            fetch_plan_artifacts(k:sub(7), silent)
-          end
+        local name = v == true and (k:match("^plan:(.*)$") or k:match("^build:(.*)$"))
+        if name then
+          expanded[name] = true
         end
+      end
+      -- Silent refreshes keep expanded rows on screen, but collapsed ones must
+      -- be dropped so they load again when reopened.
+      for name in pairs(state.artifacts) do
+        if not silent or not expanded[name] then
+          state.artifacts[name] = nil
+        end
+      end
+      for name in pairs(expanded) do
+        fetch_plan_artifacts(name, silent)
       end
     end
     M.render()
@@ -924,11 +942,23 @@ function M.open(workspace)
     local buf = ensure_buf()
     vim.api.nvim_win_set_buf(win, buf)
     configure_win(win)
+    -- Also covers :q and :tabclose, which bypass M.close()
+    vim.api.nvim_create_autocmd("WinClosed", {
+      pattern = tostring(win),
+      once = true,
+      callback = function()
+        if state.win == win then
+          M.stop_watch()
+          state.win = nil
+        end
+      end,
+    })
   else
     vim.api.nvim_set_current_win(state.win)
   end
 
   if workspace_changed then
+    state.epoch = state.epoch + 1
     state.data = nil
     state.err = nil
     state.warnings = {}
@@ -941,15 +971,25 @@ function M.open(workspace)
     start_watch()
   end
 
-  M.refresh(false)
+  -- Nothing was watched while closed, so cached artifacts may be stale
+  M.refresh(true)
 end
 
 function M.close()
   M.stop_watch()
-  if state.win and vim.api.nvim_win_is_valid(state.win) then
-    vim.api.nvim_win_close(state.win, true)
-  end
+  local win = state.win
   state.win = nil
+  if not win or not vim.api.nvim_win_is_valid(win) then
+    return
+  end
+  if not pcall(vim.api.nvim_win_close, win, true) then
+    -- The last window can't be closed, so give it an empty buffer instead
+    vim.api.nvim_win_call(win, function()
+      vim.cmd("enew")
+    end)
+    set_local(win, "winfixwidth", false)
+    set_local(win, "winfixheight", false)
+  end
 end
 
 ---@param workspace? string

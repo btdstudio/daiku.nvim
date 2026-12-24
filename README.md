@@ -21,7 +21,7 @@ vim.pack.add({
 Or locally:
 
 ```lua
-vim.opt.rtp:prepend(vim.fn.expand("~/source/btdstudio/daiku.nvim"))
+vim.opt.rtp:prepend("/path/to/daiku.nvim")
 ```
 
 ## Setup
@@ -63,4 +63,3 @@ require("daiku").setup({
 | `1` / `2` | Jump to Build / Plan tab |
 | `r` | Refresh |
 | `q` | Close sidebar |
-# daiku.nvim

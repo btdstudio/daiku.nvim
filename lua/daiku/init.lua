@@ -27,7 +27,7 @@ function M.setup(opts)
         if vim.fn.argc() > 0 then
           return
         end
-        local cwd = workspace.normalize(vim.fn.getcwd())
+        local cwd = workspace.cwd()
         local matched = workspace.match_configured(cwd)
         if matched or workspace.is_workspace(cwd) then
           view.open(matched or cwd)
