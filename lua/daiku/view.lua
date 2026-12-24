@@ -1,5 +1,6 @@
 local cli = require("daiku.cli")
 local config = require("daiku.config")
+local resize = require("daiku.resize")
 
 local M = {}
 
@@ -28,6 +29,7 @@ local state = {
   artifacts = {}, -- [change_name] = { data = table|nil, loading = bool, err = string|nil }
   line_meta = {}, -- [1-indexed lnum] = { kind, path, key, ... }
   tab_hits = {}, -- { build = { start_col, end_col }, plan = { start_col, end_col } }
+  size = {}, -- { width, height } set in resize mode, kept until Neovim quits
   watcher = nil,
   watch_note = nil,
   last_lines = nil,
@@ -786,6 +788,12 @@ local function attach_keymaps(buf)
   map(km.refresh, function()
     M.refresh(true)
   end, "Daiku: refresh")
+  map(km.resize, function()
+    local pos = config.get().position
+    resize.start(state.win, pos, function(size)
+      state.size[pos == "top" and "height" or "width"] = size
+    end)
+  end, "Daiku: resize sidebar")
   map(km.close, function()
     M.close()
   end, "Daiku: close sidebar")
@@ -829,11 +837,11 @@ local function configure_win(win)
   if cfg.position == "top" then
     set_local(win, "winfixheight", true)
     set_local(win, "winfixwidth", false)
-    vim.api.nvim_win_set_height(win, cfg.height)
+    vim.api.nvim_win_set_height(win, state.size.height or cfg.height)
   else
     set_local(win, "winfixwidth", true)
     set_local(win, "winfixheight", false)
-    vim.api.nvim_win_set_width(win, cfg.width)
+    vim.api.nvim_win_set_width(win, state.size.width or cfg.width)
   end
 end
 
@@ -976,6 +984,7 @@ function M.open(workspace)
 end
 
 function M.close()
+  resize.stop()
   M.stop_watch()
   local win = state.win
   state.win = nil

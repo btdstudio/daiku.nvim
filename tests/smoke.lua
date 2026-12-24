@@ -152,4 +152,103 @@ test("closing the last window leaves a clean one", function()
   assert(vim.wo.number == true and vim.wo.winfixwidth == false)
 end)
 
+local function size()
+  return { vim.api.nvim_win_get_width(state.win), vim.api.nvim_win_get_height(state.win) }
+end
+
+local function keys(s)
+  vim.api.nvim_feedkeys(vim.keycode(s), "x", false)
+end
+
+local resize = require("daiku.resize")
+
+-- Capture the hint, which would otherwise flood the test output
+local hint = ""
+vim.api.nvim_echo = function(chunks)
+  hint = chunks[1][1]
+end
+
+test("resize mode moves the boundary in each position", function()
+  -- { position, grow, shrink, ignored, index into size(), step }
+  local cases = {
+    { "top", { "<Down>", "j" }, { "<Up>", "k" }, "<Left>", 2, 1 },
+    { "left", { "<Right>", "l" }, { "<Left>", "h" }, "<Up>", 1, 2 },
+    { "right", { "<Left>", "h" }, { "<Right>", "l" }, "<Up>", 1, 2 },
+  }
+  for _, c in ipairs(cases) do
+    local pos, grow, shrink, ignored, i, step = unpack(c)
+    state.size = {}
+    setup({ position = pos, width = 30, height = 8 })
+    daiku.open(ws)
+    local start = size()[i]
+    assert(start == (i == 1 and 30 or 8), pos)
+    keys("w")
+    assert(resize.is_active(), pos)
+    assert(hint:find(pos == "top" and "Up/Down" or "Left/Right", 1, true), hint)
+    for n = 1, 2 do
+      keys(grow[n])
+      assert(size()[i] == start + step, pos .. " " .. grow[n])
+      keys(shrink[n])
+      assert(size()[i] == start, pos .. " " .. shrink[n])
+    end
+    keys(ignored)
+    assert(size()[i] == start, pos .. " ignored key")
+    keys(grow[1])
+    keys("<Esc>")
+    assert(not resize.is_active() and hint == "", pos)
+    -- The size survives closing and reopening
+    daiku.close()
+    daiku.open(ws)
+    assert(size()[i] == start + step, pos .. " remembered size")
+    daiku.close()
+  end
+  state.size = {}
+end)
+
+test("resize mode stays within limits", function()
+  setup({ position = "top", height = 8 })
+  daiku.open(ws)
+  keys("w" .. ("j"):rep(100))
+  assert(size()[2] == vim.o.lines - vim.o.cmdheight - 5, size()[2])
+  keys(("k"):rep(100))
+  assert(size()[2] == 3, size()[2])
+  state.size = {}
+end)
+
+test("resize mode gives keys back", function()
+  daiku.open(ws)
+  wait_text("▸ ◌ ws")
+  local own_esc = 0
+  vim.keymap.set("n", "<Esc>", function()
+    own_esc = own_esc + 1
+  end, { buffer = state.buf })
+  keys("w<CR>")
+  assert(not resize.is_active())
+  press(4, "l")
+  wait_text("a.md")
+  press(4, "<CR>")
+  assert(not text():find("a.md", 1, true))
+  keys("w<Esc>")
+  assert(own_esc == 0)
+  keys("<Esc>")
+  assert(own_esc == 1)
+  assert(vim.fn.maparg("<Left>", "n") == "")
+  vim.keymap.del("n", "<Esc>", { buffer = state.buf })
+end)
+
+test("resize mode ends when the panel is left, closed or alone", function()
+  daiku.open(ws)
+  keys("w")
+  vim.cmd("wincmd p")
+  assert(not resize.is_active())
+  vim.api.nvim_set_current_win(state.win)
+  keys("w")
+  daiku.close()
+  assert(not resize.is_active())
+  daiku.open(ws)
+  vim.cmd("only")
+  keys("w")
+  assert(not resize.is_active())
+end)
+
 vim.fn.delete(tmp, "rf")

@@ -62,4 +62,8 @@ require("daiku").setup({
 | `<Tab>` | Toggle between Build and Plan tabs |
 | `1` / `2` | Jump to Build / Plan tab |
 | `r` | Refresh |
+| `w` | Resize: arrows or `h`/`j`/`k`/`l` move the boundary, `<CR>` or `<Esc>` finishes |
 | `q` | Close sidebar |
+
+- A new size lasts until you quit Neovim. `width` and `height` set the starting size.
+- To change a key, set it in `keymaps`, for example `keymaps = { resize = "s" }`.
