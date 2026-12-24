@@ -39,6 +39,7 @@ M.defaults = {
     expand = "l",
     collapse = "h",
     refresh = "r",
+    resize = "w",
     close = "q",
   },
 }
