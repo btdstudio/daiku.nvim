@@ -23,4 +23,4 @@ require("daiku").setup({
 ## Commits & PRs
 
 - Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `chore:`).
-- Keep changes focused and verify that `:Daiku` loads and renders cleanly in headless Neovim.
+- Keep changes focused, and run the tests from the repo root: `nvim --headless -u NONE -l tests/smoke.lua`.
